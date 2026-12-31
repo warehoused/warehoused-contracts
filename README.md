@@ -9,7 +9,7 @@ What the Warehoused repositories agree on:
 ## Install
 
 ```sh
-pnpm add https://github.com/warehoused/warehoused-contracts/releases/download/v0.2.0/contracts.tgz
+pnpm add https://github.com/warehoused/warehoused-contracts/releases/download/v0.3.0/contracts.tgz
 ```
 
 ## Release

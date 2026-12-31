@@ -40,14 +40,14 @@ export function rackGrid(site: SiteLayout): RackGrid {
 export const aisleId = (siteId: string, letter: string) => `${siteId}-${letter}`;
 export const aisleX = (site: SiteLayout, letter: string) => (LETTERS.indexOf(letter) - (rackGrid(site).aisles.length - 1) / 2) * RACK.pitch;
 
-export interface AisleConfig { id: string; siteId: string; letter: string; area: Area; speed: Speed; levels: number; status: 'open' | 'closed' }
+export interface AisleConfig { id: string; siteId: string; letter: string; area: Area; speed: Speed; levels: number; status: 'open' | 'closed'; picks: boolean }
 /** How a site is set up before anyone changes it: each area is a block of neighbouring aisles. */
 export function defaultAisles(siteId: string): AisleConfig[] {
   const grid = rackGrid(siteLayout(siteId)), plan = AREA_PLAN[siteId]!;
   const areas = AREAS.flatMap((area, i) => Array.from({ length: plan[i]! }, () => area));
   return grid.aisles.map((letter, i) => {
     const area = areas[i] ?? 'dry', first = areas.indexOf(area), last = areas.lastIndexOf(area);
-    return { id: aisleId(siteId, letter), siteId, letter, area, speed: i === first ? 'fast' : i === last && last - first > 1 ? 'slow' : 'medium', levels: grid.levels, status: 'open' };
+    return { id: aisleId(siteId, letter), siteId, letter, area, speed: i === first ? 'fast' : i === last && last - first > 1 ? 'slow' : 'medium', levels: grid.levels, status: 'open', picks: i === Math.min(first + 1, last) };
   });
 }
 
@@ -95,6 +95,26 @@ export function placePoint(site: SiteLayout, place: Place): Vec2 & { y: number }
 /** Where aisle trucks wait and charge, along the left wall. */
 export const reachPose = (site: SiteLayout, slot: number): Pose => ({ x: -site.building.width / 2 + 2.4 + slot * 2.4, z: -12.6, h: Math.PI });
 export const checkerPose = (site: SiteLayout): Pose => ({ x: dockX(site, 0) - 5.6, z: -10.6, h: 0 });
+
+/** Where order pickers wait, in the gap between the first two groups of lanes. */
+export const pickerPose = (site: SiteLayout, slot: number): Pose => ({ x: dockX(site, 0) + YARD.dockSpacing / 2 + (slot - 0.5) * 2.4, z: -13.4, h: Math.PI });
+
+// ---------------------------------------------------------------- stock rules
+/** The product that stands for a mixed pallet. It is never counted as stock. */
+export const MIXED = 'MIX';
+/** Positions that hold open pallets of one product. A full one can arrive before the other is empty. */
+export const FACES_PER_PRODUCT = 2;
+const DAY = 864e5;
+/** Days a product must still have left to be shipped: a tenth of its life, at least one. */
+export const minDaysLeft = (shelfDays: number | null) => (shelfDays === null ? 0 : Math.max(1, Math.round(shelfDays * 0.1)));
+/** Shippable, too close to its date to ship, or expired. */
+export function freshness(expiresAt: string | null, shelfDays: number | null, now: number): 'good' | 'short' | 'expired' {
+  if (!expiresAt) return 'good';
+  const left = Date.parse(expiresAt) - now;
+  return left <= 0 ? 'expired' : left < minDaysLeft(shelfDays) * DAY ? 'short' : 'good';
+}
+/** Difference a count may show and still be corrected without asking anyone. */
+export const countTolerance = (expected: number) => Math.max(1, Math.floor(expected * 0.02));
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 /** Every place a site's building can offer, whatever its aisles are set to. */

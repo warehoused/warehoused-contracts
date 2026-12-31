@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AREAS, defaultAisles, parsePlace, placePoint, rackCapacity, RACK, reachPose, checkerPose, SITE_LAYOUTS, sitePlaces, YARD } from '../src/index.js';
+import { AREAS, defaultAisles, parsePlace, placePoint, rackCapacity, RACK, reachPose, checkerPose, countTolerance, freshness, minDaysLeft, pickerPose, SITE_LAYOUTS, sitePlaces, YARD } from '../src/index.js';
 
 describe.each(SITE_LAYOUTS)('inside $id', (site) => {
   const { width, depth, height } = site.building;
@@ -24,7 +24,7 @@ describe.each(SITE_LAYOUTS)('inside $id', (site) => {
     expect(rackCapacity(defaultAisles(site.id))).toBe(points.filter((x) => x.place.kind === 'rack').length);
   });
   it('parks its equipment clear of the lanes', () => {
-    for (const pose of [reachPose(site, 0), reachPose(site, 3), checkerPose(site)]) {
+    for (const pose of [reachPose(site, 0), reachPose(site, 3), checkerPose(site), pickerPose(site, 0), pickerPose(site, 1)]) {
       expect(pose.x).toBeGreaterThan(-width / 2 + 1);
       for (const x of points.filter((q) => q.place.kind === 'lane')) expect(Math.max(Math.abs(x.p.x - pose.x), Math.abs(x.p.z - pose.z))).toBeGreaterThan(1.2);
     }
@@ -32,3 +32,10 @@ describe.each(SITE_LAYOUTS)('inside $id', (site) => {
 });
 it('knows the weight limit of every level', () => { for (const s of SITE_LAYOUTS) for (const a of defaultAisles(s.id)) expect(RACK.maxKg[a.levels - 1]).toBeGreaterThan(0); });
 it('refuses ids that are not places', () => expect(() => parsePlace('WH-02-D1')).toThrow());
+it('gives every area one aisle with pick faces', () => { for (const s of SITE_LAYOUTS) expect(defaultAisles(s.id).filter((a) => a.picks).map((a) => a.area)).toEqual([...AREAS]); });
+it('knows what is too close to its date to ship', () => {
+  const now = Date.parse('2026-03-01T00:00:00Z'), inDays = (n: number) => new Date(now + n * 864e5).toISOString();
+  expect([minDaysLeft(null), minDaysLeft(5), minDaysLeft(60)]).toEqual([0, 1, 6]);
+  expect([freshness(null, null, now), freshness(inDays(7), 60, now), freshness(inDays(5), 60, now), freshness(inDays(0), 60, now)]).toEqual(['good', 'good', 'short', 'expired']);
+});
+it('corrects only small count differences by itself', () => expect([1, 40, 240].map(countTolerance)).toEqual([1, 1, 4]));
