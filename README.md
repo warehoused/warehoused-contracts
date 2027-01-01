@@ -9,9 +9,9 @@ What the Warehoused repositories agree on:
 ## Install
 
 ```sh
-pnpm add https://github.com/warehoused/warehoused-contracts/releases/download/v0.4.0/contracts.tgz
+pnpm add https://github.com/warehoused/warehoused-contracts/releases/download/v0.5.0/contracts.tgz
 ```
 
 ## Release
 
-Before 1.0, a new minor version may break clients, so all repositories move together. From 1.0, only add within a major version. Change `version` in `package.json` and `CONTRACT_VERSION` together, merge, then push a matching tag such as `v0.4.0`. The workflow checks, builds and attaches `contracts.tgz` to a GitHub release.
+Before 1.0, a new minor version may break clients, so all repositories move together. From 1.0, only add within a major version. Change `version` in `package.json` and `CONTRACT_VERSION` together, merge, then push a matching tag such as `v0.5.0`. The workflow checks, builds and attaches `contracts.tgz` to a GitHub release.
