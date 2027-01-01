@@ -1,54 +1,51 @@
-import { dockX, siteLayout, SITE_LAYOUTS, YARD, type Pose, type SiteLayout, type Vec2 } from './layout.js';
+import type { EquipmentKind } from './schemas.js';
+import { docksOf, dockHall, dockX, siteLayout, SITE_LAYOUTS, YARD_SLOTS, yardSlot, type Area, type Hall, type Pose, type SiteLayout, type Vec2 } from './layout.js';
 
 /**
- * Geometry inside the buildings, in the same local frame as the yard. The front
- * wall is at YARD.dockWallZ; lanes come first, then a cross aisle, then the racks.
- * Aisles run away from the docks. Odd bays are on the left, even bays on the right.
+ * Geometry inside a hall, from the docks to the back wall: a corridor that joins the
+ * halls, staging lanes, a cross aisle, the racks, and a second cross aisle. Aisles are
+ * open at both ends and wide enough for one vehicle to pass another. Seen from the
+ * docks, odd bays are on the left and even bays on the right.
  */
-export const AREAS = ['dry', 'cooler', 'frozen'] as const;
-export type Area = (typeof AREAS)[number];
 export const AREA_INFO: Record<Area, { name: string; celsius: number }> = {
-  dry: { name: 'Dry', celsius: 18 }, cooler: { name: 'Cooler', celsius: 4 }, frozen: { name: 'Frozen', celsius: -20 },
+  dry: { name: 'Dry', celsius: 18 }, cooler: { name: 'Cooler', celsius: 4 }, frozen: { name: 'Freezer', celsius: -20 },
 };
 export const SPEEDS = ['fast', 'medium', 'slow'] as const;
 export type Speed = (typeof SPEEDS)[number];
 
 export const RACK = {
-  frontZ: -21, aisleWidth: 3.2, depth: 2, pitch: 7.2, bay: 2.05, level: 2.3,
+  frontZ: -27.2, aisleWidth: 4.5, depth: 2, pitch: 8.5, bay: 2.05, level: 2.3,
   /** Heaviest pallet per level, from the floor up. */
   maxKg: [1200, 1000, 800, 700, 600, 500],
 };
-export const INSIDE = { frontZ: -9.7, crossZ: -19.1, laneRows: [-16.2, -14, -11.8], laneCols: [-3.6, -1.2, 1.2, 3.6] };
+export const INSIDE = { corridorZ: -10.6, laneRows: [-18.2, -16, -13.8], laneCols: [-3.6, -1.2, 1.2, 3.6], northWidth: 10 };
 export const LANE_SLOTS = INSIDE.laneRows.length * INSIDE.laneCols.length;
+/** Quarantine spots per hall. */
 export const HOLD_SLOTS = 12;
+/** Middle of the cross aisle on the dock side. */
+export const SOUTH_Z = (INSIDE.laneRows[0]! - 0.95 + RACK.frontZ) / 2;
+export const rackBackZ = (hall: Hall) => RACK.frontZ - hall.baysPerSide * RACK.bay;
+/** Middle of the cross aisle behind the racks. */
+export const northZ = (hall: Hall) => rackBackZ(hall) - INSIDE.northWidth / 2;
 
-const LETTERS = 'ABCDEFGHIJ';
-const AREA_PLAN: Record<string, [dry: number, cooler: number, frozen: number]> = {
-  'WH-01': [5, 2, 1], 'WH-02': [5, 2, 2], 'WH-03': [2, 2, 4], 'WH-04': [6, 3, 1], 'WH-05': [6, 2, 1],
-};
-
-export interface RackGrid { aisles: string[]; baysPerSide: number; levels: number }
-export function rackGrid(site: SiteLayout): RackGrid {
-  const { width, depth, height } = site.building;
-  const count = Math.floor((width - 2) / RACK.pitch), back = YARD.dockWallZ - depth + 1;
-  return {
-    aisles: LETTERS.slice(0, count).split(''),
-    baysPerSide: Math.floor((RACK.frontZ - back) / RACK.bay),
-    levels: Math.min(RACK.maxKg.length, Math.floor((height - 0.8) / RACK.level)),
-  };
+/** An aisle is named after its hall and its place in it: FA is the freezer's first. */
+export const aislesOf = (hall: Hall) => Array.from({ length: hall.aisles }, (_, i) => hall.code + String.fromCharCode(65 + i));
+export function hallOf(site: SiteLayout, aisle: string): Hall {
+  const found = site.halls.find((h) => h.code === aisle[0]);
+  if (!found) throw new Error(`No hall ${aisle[0]} at ${site.id}`);
+  return found;
 }
-export const aisleId = (siteId: string, letter: string) => `${siteId}-${letter}`;
-export const aisleX = (site: SiteLayout, letter: string) => (LETTERS.indexOf(letter) - (rackGrid(site).aisles.length - 1) / 2) * RACK.pitch;
+export const aisleId = (siteId: string, aisle: string) => `${siteId}-${aisle}`;
+export const aisleX = (site: SiteLayout, aisle: string) => { const h = hallOf(site, aisle); return h.x + (aisle.charCodeAt(1) - 65 - (h.aisles - 1) / 2) * RACK.pitch; };
 
+/** `letter` is the two-letter aisle name. */
 export interface AisleConfig { id: string; siteId: string; letter: string; area: Area; speed: Speed; levels: number; status: 'open' | 'closed'; picks: boolean }
-/** How a site is set up before anyone changes it: each area is a block of neighbouring aisles. */
+/** How a site is set up before anyone changes it. Fast movers stand nearest the middle of a hall, where its docks are. */
 export function defaultAisles(siteId: string): AisleConfig[] {
-  const grid = rackGrid(siteLayout(siteId)), plan = AREA_PLAN[siteId]!;
-  const areas = AREAS.flatMap((area, i) => Array.from({ length: plan[i]! }, () => area));
-  return grid.aisles.map((letter, i) => {
-    const area = areas[i] ?? 'dry', first = areas.indexOf(area), last = areas.lastIndexOf(area);
-    return { id: aisleId(siteId, letter), siteId, letter, area, speed: i === first ? 'fast' : i === last && last - first > 1 ? 'slow' : 'medium', levels: grid.levels, status: 'open', picks: i === Math.min(first + 1, last) };
-  });
+  return siteLayout(siteId).halls.flatMap((hall) => aislesOf(hall).map((letter, i) => {
+    const off = Math.abs(i - (hall.aisles - 1) / 2) / (hall.aisles / 2);
+    return { id: aisleId(siteId, letter), siteId, letter, area: hall.area, speed: off < 0.4 ? 'fast' : off < 0.75 ? 'medium' : 'slow', levels: hall.levels, status: 'open', picks: true };
+  }));
 }
 
 // ---------------------------------------------------------------- places
@@ -56,29 +53,32 @@ export type PlaceKind = 'rack' | 'lane' | 'hold' | 'yard';
 export type Place =
   | { kind: 'rack'; siteId: string; aisle: string; bay: number; level: number }
   | { kind: 'lane'; siteId: string; dock: number; slot: number }
-  | { kind: 'hold' | 'yard'; siteId: string; slot: number };
+  | { kind: 'hold'; siteId: string; hall: string; slot: number }
+  | { kind: 'yard'; siteId: string; slot: number };
 
 const two = (n: number) => String(n).padStart(2, '0');
-export const rackId = (siteId: string, aisle: string, bay: number, level: number) => `${siteId}-${aisle}${two(bay)}-${level}`;
-export const laneId = (siteId: string, dock: number, slot: number) => `${siteId}-L${dock + 1}-${two(slot + 1)}`;
-export const holdId = (siteId: string, slot: number) => `${siteId}-Q-${two(slot + 1)}`;
-export const yardId = (siteId: string, slot: number) => `${siteId}-S-${two(slot + 1)}`;
+export const rackId = (siteId: string, aisle: string, bay: number, level: number) => `${siteId}-${aisle}${two(bay)}${two(level)}`;
+export const laneId = (siteId: string, dock: number, slot: number) => `${siteId}-L${two(dock + 1)}-${two(slot + 1)}`;
+export const holdId = (siteId: string, hall: string, slot: number) => `${siteId}-Q${hall}-${two(slot + 1)}`;
+export const yardId = (siteId: string, slot: number) => `${siteId}-Y-${two(slot + 1)}`;
 
 export function parsePlace(id: string): Place {
-  let m = /^(WH-\d\d)-([A-J])(\d\d)-(\d)$/.exec(id);
+  let m = /^(WH-\d\d)-([A-Z][A-Z])(\d\d)(\d\d)$/.exec(id);
   if (m) return { kind: 'rack', siteId: m[1]!, aisle: m[2]!, bay: Number(m[3]), level: Number(m[4]) };
-  m = /^(WH-\d\d)-L(\d)-(\d\d)$/.exec(id);
+  m = /^(WH-\d\d)-L(\d\d)-(\d\d)$/.exec(id);
   if (m) return { kind: 'lane', siteId: m[1]!, dock: Number(m[2]) - 1, slot: Number(m[3]) - 1 };
-  m = /^(WH-\d\d)-([QS])-(\d\d)$/.exec(id);
-  if (m) return { kind: m[2] === 'Q' ? 'hold' : 'yard', siteId: m[1]!, slot: Number(m[3]) - 1 };
+  m = /^(WH-\d\d)-Q([A-Z])-(\d\d)$/.exec(id);
+  if (m) return { kind: 'hold', siteId: m[1]!, hall: m[2]!, slot: Number(m[3]) - 1 };
+  m = /^(WH-\d\d)-Y-(\d\d)$/.exec(id);
+  if (m) return { kind: 'yard', siteId: m[1]!, slot: Number(m[2]) - 1 };
   throw new Error(`Bad place id ${id}`);
 }
-/** What people call a place. */
-export function placeName(id: string): string {
-  const p = parsePlace(id);
-  if (p.kind === 'rack') return `${p.aisle}${two(p.bay)}, level ${p.level}`;
-  if (p.kind === 'lane') return `Lane ${p.dock + 1}, spot ${p.slot + 1}`;
-  return p.kind === 'hold' ? `Quarantine ${p.slot + 1}` : `Yard slot S${p.slot + 1}`;
+/** The code on the label: FL0106 is the freezer, aisle L, bay 1, level 6. */
+export const placeName = (id: string) => { parsePlace(id); return id.slice(6); };
+/** The hall a place belongs to. Yard slots belong to none. */
+export function placeHall(place: Place): Hall | null {
+  const site = siteLayout(place.siteId);
+  return place.kind === 'rack' ? hallOf(site, place.aisle) : place.kind === 'hold' ? hallOf(site, place.hall) : place.kind === 'lane' ? dockHall(site, place.dock).hall : null;
 }
 
 /** Local centre of a pallet standing in a place, and the height of what it stands on. */
@@ -87,20 +87,24 @@ export function placePoint(site: SiteLayout, place: Place): Vec2 & { y: number }
     const side = place.bay % 2 ? -1 : 1, index = Math.floor((place.bay - 1) / 2);
     return { x: aisleX(site, place.aisle) + side * (RACK.aisleWidth + RACK.depth) / 2, z: RACK.frontZ - (index + 0.5) * RACK.bay, y: 0.2 + (place.level - 1) * RACK.level };
   }
-  if (place.kind === 'yard') return { ...YARD.palletSlots[place.slot]!, y: 0.1 };
+  if (place.kind === 'yard') return { ...yardSlot(site, place.slot), y: 0.1 };
   const row = INSIDE.laneRows[Math.floor(place.slot / INSIDE.laneCols.length)]!, col = place.slot % INSIDE.laneCols.length;
   if (place.kind === 'lane') return { x: dockX(site, place.dock) + INSIDE.laneCols[col]!, z: row, y: 0.2 };
-  return { x: dockX(site, site.docks - 1) + 6.7 + col * 2.3, z: row, y: 0.2 };
+  const hall = hallOf(site, place.hall);
+  return { x: hall.x + hall.width / 2 - 9.5 + col * 2.3, z: row, y: 0.2 };
 }
-/** Aisle trucks per building. They wait and charge along the left wall. */
-export const REACH_TRUCKS = 4;
-export const reachPose = (site: SiteLayout, slot: number): Pose => ({ x: -site.building.width / 2 + 1.2 + slot * 1.7, z: -14, h: Math.PI });
-export const checkerPose = (site: SiteLayout): Pose => ({ x: dockX(site, site.docks - 1) + 5.15, z: -13.9, h: 0 });
-
-/** Order pickers stand next to the aisle trucks, clear of where others turn. */
-export const pickerPose = (site: SiteLayout, slot: number): Pose => reachPose(site, REACH_TRUCKS + slot);
-/** Pallet jacks are short enough for the gaps between the lanes. */
-export const jackPose = (site: SiteLayout, slot: number): Pose => ({ x: dockX(site, slot) + YARD.dockSpacing / 2, z: -13.6, h: Math.PI });
+/** Middle of each pallet on the forks of a triple jack, ahead of its operator. */
+export const TRIPLE_FORKS = [1.1, 3, 4.9] as const;
+/** Where someone waits and charges. Aisle equipment stands along the west wall of its hall, the rest east of the lanes. */
+export function homePose(hall: Hall, kind: EquipmentKind, slot: number): Pose {
+  const west = hall.x - hall.width / 2, east = hall.x + hall.width / 2;
+  if (kind === 'reach') return { x: west + 1.6 + slot * 1.9, z: -16, h: Math.PI };
+  if (kind === 'picker') return { x: west + 5.4 + slot * 1.9, z: -16, h: Math.PI };
+  // Triple jacks are long, so they back out of their parking instead of sticking out into the cross aisle.
+  if (kind === 'triple' || kind === 'jack') return { x: west + 7.5 + slot * 2, z: -18.5, h: 0 };
+  if (kind === 'dock') return { x: east - 17.3 + slot * 1.8, z: -15.4, h: 0 };
+  return { x: east - 13.4 + ({ checker: 0, packer: 1, supervisor: 2 }[kind] + slot * 0) * 1.1, z: -14, h: 0 };
+}
 
 // ---------------------------------------------------------------- stock rules
 /** The product that stands for a mixed pallet. It is never counted as stock. */
@@ -120,14 +124,14 @@ export function freshness(expiresAt: string | null, shelfDays: number | null, no
 export const countTolerance = (expected: number) => Math.max(1, Math.floor(expected * 0.02));
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
-/** Every place a site's building can offer, whatever its aisles are set to. */
+/** Every place a site can offer, whatever its aisles are set to. */
 export function sitePlaces(siteId: string): string[] {
-  const site = siteLayout(siteId), grid = rackGrid(site);
+  const site = siteLayout(siteId);
   return [
-    ...grid.aisles.flatMap((a) => range(grid.baysPerSide * 2).flatMap((b) => range(grid.levels).map((l) => rackId(siteId, a, b + 1, l + 1)))),
-    ...range(site.docks).flatMap((d) => range(LANE_SLOTS).map((s) => laneId(siteId, d, s))),
-    ...range(HOLD_SLOTS).map((s) => holdId(siteId, s)), ...range(YARD.palletSlots.length).map((s) => yardId(siteId, s)),
+    ...site.halls.flatMap((h) => aislesOf(h).flatMap((a) => range(h.baysPerSide * 2).flatMap((b) => range(h.levels).map((l) => rackId(siteId, a, b + 1, l + 1))))),
+    ...range(docksOf(site)).flatMap((d) => range(LANE_SLOTS).map((s) => laneId(siteId, d, s))),
+    ...site.halls.flatMap((h) => range(HOLD_SLOTS).map((s) => holdId(siteId, h.code, s))), ...range(YARD_SLOTS).map((s) => yardId(siteId, s)),
   ];
 }
-export const rackCapacity = (aisles: AisleConfig[]) => aisles.reduce((n, a) => n + a.levels * rackGrid(siteLayout(a.siteId)).baysPerSide * 2, 0);
+export const rackCapacity = (aisles: AisleConfig[]) => aisles.reduce((n, a) => n + a.levels * hallOf(siteLayout(a.siteId), a.letter).baysPerSide * 2, 0);
 export const SITE_IDS = SITE_LAYOUTS.map((s) => s.id);

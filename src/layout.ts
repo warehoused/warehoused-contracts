@@ -1,49 +1,67 @@
 /**
- * Geometry of the district. Units are metres, x points east, z points south.
+ * Geometry of the map. Units are metres, x points east, z points south.
  * Headings follow three.js: a model faces +z, so heading = atan2(dx, dz).
  *
- * Every site shares one local frame: building at the back, docks facing +z,
- * one-way yard from the entry gate (west) to the exit gate (east).
+ * A warehouse is described by data only, so that it can be stored and edited.
+ * Its local frame: building at the back, docks facing +z, and a one-way yard from
+ * the entry gate (west) to the exit gate (east). The building holds halls side by
+ * side, each at its own temperature and with its own docks.
  */
 export interface Vec2 { x: number; z: number }
 export interface Pose extends Vec2 { h: number }
 
-export type SiteKind = 'general' | 'distribution' | 'cold' | 'crossdock' | 'automated';
+export const AREAS = ['dry', 'cooler', 'frozen'] as const;
+export type Area = (typeof AREAS)[number];
 
+/** A part of the building with its own temperature, racks, docks and team. Its letter starts every location code in it. */
+export interface Hall {
+  code: string;
+  area: Area;
+  /** Local x of its centre. */
+  x: number;
+  width: number;
+  docks: number;
+  aisles: number;
+  baysPerSide: number;
+  levels: number;
+}
 export interface SiteLayout {
   id: string;
-  kind: SiteKind;
-  /** World position of the lot centre. */
+  name: string;
+  /** World position of the local frame. */
   center: Vec2;
   /** Sites south of the avenue are turned half a circle so their gates face it. */
   flipped: boolean;
-  docks: number;
   building: { width: number; depth: number; height: number };
+  halls: Hall[];
 }
 
-export const ROAD = { avenueHalfLength: 330, crossX: [-95, 95] as const, crossHalfLength: 175, width: 18, lane: 4.2 };
-export const LOT = { width: 150, depth: 96, roadZ: 66, fenceZ: 46 };
+export const ROAD = { avenueHalfLength: 420, crossX: [-215, 215] as const, crossHalfLength: 230, width: 18, lane: 4.2 };
+export const LOT = { roadZ: 66, fenceZ: 46, margin: 22 };
 export const YARD = {
   dockWallZ: -8,
   dockSpacing: 13,
-  /** Centre of a docked truck, leaving room for a forklift behind it. */
-  dockedZ: 9,
+  /** Centre of a docked truck, whose tail is against the door. */
+  dockedZ: -2.3,
   laneZ: 23,
   stageZ: 35,
-  stageX: [-24, -9, 6] as const,
-  gateIn: { x: -50, z: LOT.fenceZ },
-  gateOut: { x: 50, z: LOT.fenceZ },
-  palletSlots: [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ x: 44 + c * 6, z: -4 + r * 6 }))),
+  stageX: [-96, -76, -56, -36, -16, 4, 24, 44] as const,
 };
 export const TRUCK = { length: 10.5, width: 3.4, height: 4.6 };
 
-export const SITE_LAYOUTS: SiteLayout[] = [
-  { id: 'WH-01', kind: 'general', center: { x: -190, z: -66 }, flipped: false, docks: 3, building: { width: 62, depth: 32, height: 11 } },
-  { id: 'WH-02', kind: 'distribution', center: { x: 0, z: -66 }, flipped: false, docks: 4, building: { width: 72, depth: 36, height: 13 } },
-  { id: 'WH-03', kind: 'cold', center: { x: 190, z: -66 }, flipped: false, docks: 3, building: { width: 60, depth: 34, height: 12 } },
-  { id: 'WH-04', kind: 'crossdock', center: { x: -190, z: 66 }, flipped: true, docks: 4, building: { width: 74, depth: 24, height: 10 } },
-  { id: 'WH-05', kind: 'automated', center: { x: 190, z: 66 }, flipped: true, docks: 4, building: { width: 70, depth: 36, height: 16 } },
-];
+const hall = (code: string, area: Area, x: number): Hall => ({ code, area, x, width: 87, docks: 4, aisles: 10, baysPerSide: 20, levels: 6 });
+export const SITE_LAYOUTS: SiteLayout[] = [{
+  id: 'WH-01', name: 'Millbrook DC', center: { x: 0, z: -66 }, flipped: false, building: { width: 262, depth: 71, height: 16 },
+  halls: [hall('D', 'dry', -87), hall('C', 'cooler', 0), hall('F', 'frozen', 87)],
+}];
+
+export const docksOf = (site: SiteLayout) => site.halls.reduce((n, h) => n + h.docks, 0);
+export const gateIn = (site: SiteLayout): Vec2 => ({ x: -site.building.width / 2 - 14, z: LOT.fenceZ });
+export const gateOut = (site: SiteLayout): Vec2 => ({ x: site.building.width / 2 + 14, z: LOT.fenceZ });
+export const lotWidth = (site: SiteLayout) => site.building.width + 2 * LOT.margin;
+/** Spots for pallets in the yard, east of the last hall's docks. */
+export const YARD_SLOTS = 9;
+export const yardSlot = (site: SiteLayout, slot: number): Vec2 => ({ x: site.building.width / 2 - 12 + (slot % 3) * 4, z: -3 + Math.floor(slot / 3) * 4 });
 
 export function siteLayout(id: string): SiteLayout {
   const site = SITE_LAYOUTS.find((s) => s.id === id);
@@ -66,13 +84,20 @@ export function parseDockId(id: string): { siteId: string; index: number } {
   if (!m) throw new Error(`Bad dock id ${id}`);
   return { siteId: m[1]!, index: Number(m[2]) - 1 };
 }
-export const dockX = (site: SiteLayout, index: number) => (index - (site.docks - 1) / 2) * YARD.dockSpacing;
+/** Docks are numbered from west to east through all halls. */
+export function dockHall(site: SiteLayout, index: number): { hall: Hall; at: number } {
+  let at = index;
+  for (const hall of site.halls) { if (at < hall.docks) return { hall, at }; at -= hall.docks; }
+  throw new Error(`No dock ${index + 1} at ${site.id}`);
+}
+export function dockX(site: SiteLayout, index: number): number {
+  const { hall, at } = dockHall(site, index);
+  return hall.x + (at - (hall.docks - 1) / 2) * YARD.dockSpacing;
+}
 
 /** Local pose of a docked truck: nose to the yard, tail to the door. */
 export const dockedPose = (site: SiteLayout, index: number): Pose => ({ x: dockX(site, index), z: YARD.dockedZ, h: 0 });
 export const stagePose = (slot: number): Pose => ({ x: YARD.stageX[slot] ?? YARD.stageX[0], z: YARD.stageZ, h: Math.PI / 2 });
-/** Forklift parking doubles as charging. */
-export const parkingPose = (site: SiteLayout, slot: number): Pose => ({ x: -site.building.width / 2 - 6 - slot * 4.2, z: -11, h: 0 });
 
 // ---------------------------------------------------------------- paths
 
@@ -148,12 +173,12 @@ const onAvenue = (p: Vec2): Vec2 => ({ x: p.x, z: 0 });
 /** Road route from a map edge, or another site's exit gate, to a site's entry gate. */
 export function routeToGate(from: Edge | { siteId: string }, siteId: string): Vec2[] {
   const site = siteLayout(siteId);
-  const gate = toWorld(site, YARD.gateIn);
+  const gate = toWorld(site, gateIn(site));
   const nodes: Vec2[] = [];
   let lead = 0;
   if (typeof from === 'string') nodes.push(...crossings(edgeNode[from], onAvenue(gate)));
   else {
-    const exit = toWorld(siteLayout(from.siteId), YARD.gateOut);
+    const exit = toWorld(siteLayout(from.siteId), gateOut(siteLayout(from.siteId)));
     nodes.push(exit, onAvenue(exit), onAvenue(gate));
     lead = 1;
   }
@@ -163,7 +188,7 @@ export function routeToGate(from: Edge | { siteId: string }, siteId: string): Ve
 
 /** Road route from a site's exit gate off the map. */
 export function routeToEdge(siteId: string, edge: Edge): Vec2[] {
-  const exit = toWorld(siteLayout(siteId), YARD.gateOut);
+  const exit = toWorld(siteLayout(siteId), gateOut(siteLayout(siteId)));
   const nodes = [exit, ...crossings(onAvenue(exit), edgeNode[edge])];
   return roundCorners(toRightLane(nodes, (i) => (i < 1 ? 0 : ROAD.lane)));
 }

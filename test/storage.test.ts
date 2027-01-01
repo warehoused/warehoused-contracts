@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AREAS, defaultAisles, parsePlace, placePoint, rackCapacity, RACK, reachPose, checkerPose, countTolerance, freshness, minDaysLeft, pickerPose, SITE_LAYOUTS, sitePlaces, YARD } from '../src/index.js';
+import { AREAS, defaultAisles, parsePlace, placePoint, rackCapacity, RACK, aislesOf, countTolerance, freshness, minDaysLeft, homePose, northZ, placeHall, placeName, rackBackZ, SOUTH_Z, SITE_LAYOUTS, sitePlaces, YARD } from '../src/index.js';
 
 describe.each(SITE_LAYOUTS)('inside $id', (site) => {
   const { width, depth, height } = site.building;
@@ -15,24 +15,40 @@ describe.each(SITE_LAYOUTS)('inside $id', (site) => {
     const seen = new Map<string, string>();
     for (const { id, p } of points) { const key = [p.x, p.y, p.z].map((n) => n.toFixed(2)).join(); expect(seen.get(key)).toBeUndefined(); seen.set(key, id); }
     const floor = points.filter((x) => x.p.y < 1);
-    for (const a of floor) for (const b of floor) if (a.id < b.id) expect(Math.max(Math.abs(a.p.x - b.p.x), Math.abs(a.p.z - b.p.z))).toBeGreaterThan(1.79);
+    let closest = Infinity;
+    for (const a of floor) for (const b of floor) if (a.id < b.id) closest = Math.min(closest, Math.max(Math.abs(a.p.x - b.p.x), Math.abs(a.p.z - b.p.z)));
+    expect(closest).toBeGreaterThan(1.79);
   });
-  it('has dry, cooler and frozen aisles in unbroken blocks', () => {
-    const areas = defaultAisles(site.id).map((a) => a.area);
-    expect(new Set(areas)).toEqual(new Set(AREAS));
-    expect(areas.filter((a, i) => a !== areas[i - 1])).toHaveLength(3);
+  it('has one hall per area, and keeps every place inside its own', () => {
+    expect(site.halls.map((h) => h.area)).toEqual([...AREAS]);
+    for (const { place, p } of points) { const h = placeHall(place); if (h) expect(Math.abs(p.x - h.x) + 0.9).toBeLessThan(h.width / 2); else expect(place.kind).toBe('yard'); }
+    for (const h of site.halls) expect(points.filter((x) => x.place.kind === 'rack' && placeHall(x.place) === h)).toHaveLength(h.aisles * h.baysPerSide * 2 * h.levels);
     expect(rackCapacity(defaultAisles(site.id))).toBe(points.filter((x) => x.place.kind === 'rack').length);
   });
-  it('parks its equipment clear of the lanes', () => {
-    for (const pose of [reachPose(site, 0), reachPose(site, 3), checkerPose(site), pickerPose(site, 0), pickerPose(site, 1)]) {
-      expect(pose.x).toBeGreaterThan(-width / 2 + 1);
-      for (const x of points.filter((q) => q.place.kind === 'lane')) expect(Math.max(Math.abs(x.p.x - pose.x), Math.abs(x.p.z - pose.z))).toBeGreaterThan(1.2);
+  it('leaves room at both ends of the aisles', () => {
+    for (const h of site.halls) {
+      const lanes = Math.min(...points.filter((x) => x.place.kind === 'lane').map((x) => x.p.z)) - 0.9;
+      expect(lanes - RACK.frontZ).toBeGreaterThan(7.9);
+      expect(SOUTH_Z).toBeCloseTo((lanes + RACK.frontZ) / 2, 0);
+      expect(rackBackZ(h) - (YARD.dockWallZ - depth)).toBeGreaterThan(7.9);
+      expect(northZ(h)).toBeLessThan(rackBackZ(h));
+    }
+  });
+  it('parks equipment and people clear of everything that stands on the floor', () => {
+    const floor = points.filter((q) => q.p.y < 1);
+    for (const h of site.halls) for (const pose of [homePose(h, 'reach', 0), homePose(h, 'reach', 1), homePose(h, 'picker', 0), ...[0, 1, 2, 3, 4].map((i) => homePose(h, 'triple', i)), homePose(h, 'dock', 0), homePose(h, 'dock', 1), homePose(h, 'checker', 0), homePose(h, 'packer', 0), homePose(h, 'supervisor', 0)]) {
+      expect(Math.abs(pose.x - h.x)).toBeLessThan(h.width / 2 - 0.8);
+      for (const x of floor) expect(Math.max(Math.abs(x.p.x - pose.x), Math.abs(x.p.z - pose.z))).toBeGreaterThan(1.2);
     }
   });
 });
+it('reads location codes the way they are written on the label', () => {
+  expect(parsePlace('WH-01-FJ0106')).toEqual({ kind: 'rack', siteId: 'WH-01', aisle: 'FJ', bay: 1, level: 6 });
+  expect(placeName('WH-01-FJ0106')).toBe('FJ0106');
+  expect(aislesOf(SITE_LAYOUTS[0]!.halls[2]!)).toEqual(['FA', 'FB', 'FC', 'FD', 'FE', 'FF', 'FG', 'FH', 'FI', 'FJ']);
+});
 it('knows the weight limit of every level', () => { for (const s of SITE_LAYOUTS) for (const a of defaultAisles(s.id)) expect(RACK.maxKg[a.levels - 1]).toBeGreaterThan(0); });
 it('refuses ids that are not places', () => expect(() => parsePlace('WH-02-D1')).toThrow());
-it('gives every area one aisle with pick faces', () => { for (const s of SITE_LAYOUTS) expect(defaultAisles(s.id).filter((a) => a.picks).map((a) => a.area)).toEqual([...AREAS]); });
 it('knows what is too close to its date to ship', () => {
   const now = Date.parse('2026-03-01T00:00:00Z'), inDays = (n: number) => new Date(now + n * 864e5).toISOString();
   expect([minDaysLeft(null), minDaysLeft(5), minDaysLeft(60)]).toEqual([0, 1, 6]);

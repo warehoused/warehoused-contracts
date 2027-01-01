@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { AREAS, SPEEDS } from './storage.js';
+import { AREAS } from './layout.js';
+import { SPEEDS } from './storage.js';
 
 /** Reported by the API at /api/v1/meta. Additive changes only within a major version. */
 export const CONTRACT_VERSION = '0.4.0';
@@ -28,7 +29,11 @@ export type UserDto = z.infer<typeof UserDto>;
 export const AreaName = z.enum(AREAS);
 export const SpeedClass = z.enum(SPEEDS);
 /** Yard forklift, aisle truck for the racks, a person checking deliveries, or an order picker who picks cases and counts. */
-export const EquipmentKind = z.enum(['forklift', 'reach', 'checker', 'picker', 'jack']);
+/**
+ * reach: aisle truck for full pallets. triple and jack: pallet jacks for three pallets or one, for picking cases.
+ * dock: pallet jack that serves the trucks. picker: lifts a person to count high positions. The others are people on foot.
+ */
+export const EquipmentKind = z.enum(['reach', 'triple', 'jack', 'dock', 'picker', 'checker', 'packer', 'supervisor']);
 export type EquipmentKind = z.infer<typeof EquipmentKind>;
 
 export const SiteDto = z.object({
@@ -61,7 +66,7 @@ export const TruckDto = z.object({
 export type TruckDto = z.infer<typeof TruckDto>;
 
 export const ForkliftDto = z.object({
-  id, siteId: id, kind: EquipmentKind, model: z.string(), operator: z.string(), slot: z.number().int(),
+  id, siteId: id, hall: z.string(), kind: EquipmentKind, model: z.string(), operator: z.string(), slot: z.number().int(),
   status: z.enum(['idle', 'working', 'charging', 'recalled', 'fault']),
   taskId: id.nullable(), dockId: id.nullable(), movesToday: z.number().int(), version,
 });
