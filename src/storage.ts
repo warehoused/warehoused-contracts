@@ -99,11 +99,11 @@ export const TRIPLE_FORKS = [1.1, 3, 4.9] as const;
 export function homePose(hall: Hall, kind: EquipmentKind, slot: number): Pose {
   const west = hall.x - hall.width / 2, east = hall.x + hall.width / 2;
   if (kind === 'reach') return { x: west + 1.6 + slot * 1.9, z: -16, h: Math.PI };
-  if (kind === 'picker') return { x: west + 5.4 + slot * 1.9, z: -16, h: Math.PI };
+  if (kind === 'picker') return { x: west + 7.3 + slot * 1.9, z: -16, h: Math.PI };
   // Triple jacks are long, so they back out of their parking instead of sticking out into the cross aisle.
-  if (kind === 'triple' || kind === 'jack') return { x: west + 7.5 + slot * 2, z: -18.5, h: 0 };
-  if (kind === 'dock') return { x: east - 17.3 + slot * 1.8, z: -15.4, h: 0 };
-  return { x: east - 13.4 + ({ checker: 0, packer: 1, supervisor: 2 }[kind] + slot * 0) * 1.1, z: -14, h: 0 };
+  if (kind === 'triple' || kind === 'jack') return { x: west + 9.4 + slot * 2, z: -18.5, h: 0 };
+  if (kind === 'dock') return { x: east - 18.2 + slot * 1.4, z: -15.4, h: 0 };
+  return { x: east - 12.6 + { checker: 0, packer: 1, supervisor: 2 }[kind] * 0.8, z: -14, h: 0 };
 }
 
 // ---------------------------------------------------------------- stock rules
