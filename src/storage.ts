@@ -92,12 +92,15 @@ export function placePoint(site: SiteLayout, place: Place): Vec2 & { y: number }
   if (place.kind === 'lane') return { x: dockX(site, place.dock) + INSIDE.laneCols[col]!, z: row, y: 0.2 };
   return { x: dockX(site, site.docks - 1) + 6.7 + col * 2.3, z: row, y: 0.2 };
 }
-/** Where aisle trucks wait and charge, along the left wall. */
-export const reachPose = (site: SiteLayout, slot: number): Pose => ({ x: -site.building.width / 2 + 2.4 + slot * 2.4, z: -12.6, h: Math.PI });
-export const checkerPose = (site: SiteLayout): Pose => ({ x: dockX(site, 0) - 5.6, z: -10.6, h: 0 });
+/** Aisle trucks per building. They wait and charge along the left wall. */
+export const REACH_TRUCKS = 4;
+export const reachPose = (site: SiteLayout, slot: number): Pose => ({ x: -site.building.width / 2 + 1.2 + slot * 1.7, z: -14, h: Math.PI });
+export const checkerPose = (site: SiteLayout): Pose => ({ x: dockX(site, site.docks - 1) + 5.15, z: -13.9, h: 0 });
 
-/** Where order pickers wait, in the gap between the first two groups of lanes. */
-export const pickerPose = (site: SiteLayout, slot: number): Pose => ({ x: dockX(site, 0) + YARD.dockSpacing / 2 + (slot - 0.5) * 2.4, z: -13.4, h: Math.PI });
+/** Order pickers stand next to the aisle trucks, clear of where others turn. */
+export const pickerPose = (site: SiteLayout, slot: number): Pose => reachPose(site, REACH_TRUCKS + slot);
+/** Pallet jacks are short enough for the gaps between the lanes. */
+export const jackPose = (site: SiteLayout, slot: number): Pose => ({ x: dockX(site, slot) + YARD.dockSpacing / 2, z: -13.6, h: Math.PI });
 
 // ---------------------------------------------------------------- stock rules
 /** The product that stands for a mixed pallet. It is never counted as stock. */

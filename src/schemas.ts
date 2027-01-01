@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AREAS, SPEEDS } from './storage.js';
 
 /** Reported by the API at /api/v1/meta. Additive changes only within a major version. */
-export const CONTRACT_VERSION = '0.3.0';
+export const CONTRACT_VERSION = '0.4.0';
 /** Yard clock minutes pass this many times faster than vehicles move at 1x. */
 export const CLOCK_SCALE = 10;
 
@@ -28,7 +28,7 @@ export type UserDto = z.infer<typeof UserDto>;
 export const AreaName = z.enum(AREAS);
 export const SpeedClass = z.enum(SPEEDS);
 /** Yard forklift, aisle truck for the racks, a person checking deliveries, or an order picker who picks cases and counts. */
-export const EquipmentKind = z.enum(['forklift', 'reach', 'checker', 'picker']);
+export const EquipmentKind = z.enum(['forklift', 'reach', 'checker', 'picker', 'jack']);
 export type EquipmentKind = z.infer<typeof EquipmentKind>;
 
 export const SiteDto = z.object({
