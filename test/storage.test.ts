@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AREAS, defaultAisles, parsePlace, placePoint, rackCapacity, RACK, aislesOf, countTolerance, freshness, minDaysLeft, homePose, northZ, placeHall, placeName, rackBackZ, SOUTH_Z, SITE_LAYOUTS, sitePlaces, YARD } from '../src/index.js';
+import { AREAS, clash, defaultAisles, parsePlace, placePoint, rackCapacity, RACK, aislesOf, countTolerance, freshness, minDaysLeft, homePose, northZ, placeHall, placeName, rackBackZ, SOUTH_Z, SITE_LAYOUTS, sitePlaces, YARD } from '../src/index.js';
 
 describe.each(SITE_LAYOUTS)('inside $id', (site) => {
   const { width, depth, height } = site.building;
@@ -21,7 +21,7 @@ describe.each(SITE_LAYOUTS)('inside $id', (site) => {
   });
   it('has one hall per area, and keeps every place inside its own', () => {
     expect(site.halls.map((h) => h.area)).toEqual([...AREAS]);
-    for (const { place, p } of points) { const h = placeHall(place); if (h) expect(Math.abs(p.x - h.x) + 0.9).toBeLessThan(h.width / 2); else expect(place.kind).toBe('yard'); }
+    for (const { place, p } of points) { const h = placeHall(place); expect(Math.abs(p.x - h.x) + 0.9).toBeLessThan(h.width / 2); if (place.kind === 'yard') expect(h.area).toBe('dry'); }
     for (const h of site.halls) expect(points.filter((x) => x.place.kind === 'rack' && placeHall(x.place) === h)).toHaveLength(h.aisles * h.baysPerSide * 2 * h.levels);
     expect(rackCapacity(defaultAisles(site.id))).toBe(points.filter((x) => x.place.kind === 'rack').length);
   });
@@ -53,5 +53,14 @@ it('knows what is too close to its date to ship', () => {
   const now = Date.parse('2026-03-01T00:00:00Z'), inDays = (n: number) => new Date(now + n * 864e5).toISOString();
   expect([minDaysLeft(null), minDaysLeft(5), minDaysLeft(60)]).toEqual([0, 1, 6]);
   expect([freshness(null, null, now), freshness(inDays(7), 60, now), freshness(inDays(5), 60, now), freshness(inDays(0), 60, now)]).toEqual(['good', 'good', 'short', 'expired']);
+});
+it('keeps allergens below other goods, and strong smells away from what absorbs them', () => {
+  const plain = { allergens: [], odour: null }, nuts = { allergens: ['nuts'], odour: null }, coffee = { allergens: [], odour: 'strong' as const }, flour = { allergens: [], odour: 'absorbs' as const };
+  const at = (goods: typeof nuts | typeof coffee | typeof plain, bay: number, level: number) => ({ ...goods, bay, level });
+  expect(clash(nuts, 1, 3, [at(plain, 1, 2)])).toContain('Allergens');
+  expect(clash(plain, 1, 1, [at(nuts, 1, 4)])).toContain('Allergens');
+  expect([clash(nuts, 1, 1, [at(plain, 1, 2)]), clash(nuts, 1, 3, [at(plain, 3, 1), at(nuts, 1, 1)]), clash(plain, 1, 5, [at(nuts, 1, 4)])]).toEqual([null, null, null]);
+  expect(clash(flour, 3, 1, [at(coffee, 1, 5)])).toContain('smells');
+  expect([clash(flour, 5, 1, [at(coffee, 1, 1)]), clash(plain, 1, 1, [at(coffee, 1, 2)])]).toEqual([null, null]);
 });
 it('corrects only small count differences by itself', () => expect([1, 40, 240].map(countTolerance)).toEqual([1, 1, 4]));

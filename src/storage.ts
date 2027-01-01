@@ -1,5 +1,5 @@
-import type { EquipmentKind } from './schemas.js';
-import { docksOf, dockHall, dockX, siteLayout, SITE_LAYOUTS, YARD_SLOTS, yardSlot, type Area, type Hall, type Pose, type SiteLayout, type Vec2 } from './layout.js';
+import type { EquipmentKind, Spot } from './schemas.js';
+import { docksOf, dockHall, dockX, hallFor, parseDockId, siteLayout, SITE_LAYOUTS, YARD_SLOTS, yardSlot, type Area, type Hall, type Pose, type SiteLayout, type Vec2 } from './layout.js';
 
 /**
  * Geometry inside a hall, from the docks to the back wall: a corridor that joins the
@@ -16,7 +16,7 @@ export type Speed = (typeof SPEEDS)[number];
 export const RACK = {
   frontZ: -27.2, aisleWidth: 4.5, depth: 2, pitch: 8.5, bay: 2.05, level: 2.3,
   /** Heaviest pallet per level, from the floor up. */
-  maxKg: [1200, 1000, 800, 700, 600, 500],
+  maxKg: [1200, 1200, 1000, 1000, 850, 850],
 };
 export const INSIDE = { corridorZ: -10.6, laneRows: [-18.2, -16, -13.8], laneCols: [-3.6, -1.2, 1.2, 3.6], northWidth: 10 };
 export const LANE_SLOTS = INSIDE.laneRows.length * INSIDE.laneCols.length;
@@ -75,10 +75,10 @@ export function parsePlace(id: string): Place {
 }
 /** The code on the label: FL0106 is the freezer, aisle L, bay 1, level 6. */
 export const placeName = (id: string) => { parsePlace(id); return id.slice(6); };
-/** The hall a place belongs to. Yard slots belong to none. */
-export function placeHall(place: Place): Hall | null {
+/** The hall a place belongs to. The yard belongs to the dry one, because nothing else may stand outside. */
+export function placeHall(place: Place): Hall {
   const site = siteLayout(place.siteId);
-  return place.kind === 'rack' ? hallOf(site, place.aisle) : place.kind === 'hold' ? hallOf(site, place.hall) : place.kind === 'lane' ? dockHall(site, place.dock).hall : null;
+  return place.kind === 'rack' ? hallOf(site, place.aisle) : place.kind === 'hold' ? hallOf(site, place.hall) : place.kind === 'lane' ? dockHall(site, place.dock).hall : hallFor(site, 'dry') ?? site.halls[0]!;
 }
 
 /** Local centre of a pallet standing in a place, and the height of what it stands on. */
@@ -107,10 +107,20 @@ export function homePose(hall: Hall, kind: EquipmentKind, slot: number): Pose {
 }
 
 // ---------------------------------------------------------------- stock rules
+/** What decides which goods may stand near each other. */
+export interface Traits { allergens: readonly string[]; odour: 'strong' | 'absorbs' | null }
+/** Why goods may not stand in a position, given what is stored around it. `near` lists the same side of the aisle. */
+export function clash(goods: Traits, bay: number, level: number, near: Iterable<Traits & { bay: number; level: number }>): string | null {
+  for (const n of near) {
+    if (n.bay === bay && ((n.level < level && goods.allergens.length && !n.allergens.length) || (n.level > level && n.allergens.length && !goods.allergens.length))) return 'Allergens would stand above goods without them';
+    if (goods.odour && n.odour && goods.odour !== n.odour && Math.abs(n.bay - bay) <= 2) return 'Strong smells would stand next to goods that absorb them';
+  }
+  return null;
+}
 /** The product that stands for a mixed pallet. It is never counted as stock. */
 export const MIXED = 'MIX';
-/** Positions that hold open pallets of one product. A full one can arrive before the other is empty. */
-export const FACES_PER_PRODUCT = 2;
+/** Ground positions that hold open pallets of one product. A full one can arrive before the last is empty. */
+export const PICK_FACES: Record<Speed, number> = { fast: 4, medium: 3, slow: 2 };
 const DAY = 864e5;
 /** Days a product must still have left to be shipped: a tenth of its life, at least one. */
 export const minDaysLeft = (shelfDays: number | null) => (shelfDays === null ? 0 : Math.max(1, Math.round(shelfDays * 0.1)));
@@ -134,4 +144,6 @@ export function sitePlaces(siteId: string): string[] {
   ];
 }
 export const rackCapacity = (aisles: AisleConfig[]) => aisles.reduce((n, a) => n + a.levels * hallOf(siteLayout(a.siteId), a.letter).baysPerSide * 2, 0);
-export const SITE_IDS = SITE_LAYOUTS.map((s) => s.id);
+export const siteIds = () => SITE_LAYOUTS.map((s) => s.id);
+/** The hall where a task starts or ends. */
+export const spotHall = (spot: Spot): Hall => { if (spot.type === 'place') return placeHall(parsePlace(spot.placeId)); const { siteId, index } = parseDockId(spot.dockId); return dockHall(siteLayout(siteId), index).hall; };

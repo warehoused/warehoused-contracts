@@ -50,18 +50,23 @@ export const YARD = {
 export const TRUCK = { length: 10.5, width: 3.4, height: 4.6 };
 
 const hall = (code: string, area: Area, x: number): Hall => ({ code, area, x, width: 87, docks: 4, aisles: 10, baysPerSide: 20, levels: 6 });
-export const SITE_LAYOUTS: SiteLayout[] = [{
+/** What a new installation starts with. */
+export const DEFAULT_LAYOUTS: readonly SiteLayout[] = [{
   id: 'WH-01', name: 'Millbrook DC', center: { x: 0, z: -66 }, flipped: false, building: { width: 262, depth: 71, height: 16 },
   halls: [hall('D', 'dry', -87), hall('C', 'cooler', 0), hall('F', 'frozen', 87)],
 }];
+
+/** The layouts in use. They come from the database, so this list is replaced once they are loaded. */
+export const SITE_LAYOUTS: SiteLayout[] = [...DEFAULT_LAYOUTS];
+export function setLayouts(layouts: readonly SiteLayout[]) { SITE_LAYOUTS.splice(0, SITE_LAYOUTS.length, ...layouts); }
 
 export const docksOf = (site: SiteLayout) => site.halls.reduce((n, h) => n + h.docks, 0);
 export const gateIn = (site: SiteLayout): Vec2 => ({ x: -site.building.width / 2 - 14, z: LOT.fenceZ });
 export const gateOut = (site: SiteLayout): Vec2 => ({ x: site.building.width / 2 + 14, z: LOT.fenceZ });
 export const lotWidth = (site: SiteLayout) => site.building.width + 2 * LOT.margin;
-/** Spots for pallets in the yard, east of the last hall's docks. */
+/** Spots for pallets outside, in one row west of the first hall's docks. */
 export const YARD_SLOTS = 9;
-export const yardSlot = (site: SiteLayout, slot: number): Vec2 => ({ x: site.building.width / 2 - 12 + (slot % 3) * 4, z: -3 + Math.floor(slot / 3) * 4 });
+export const yardSlot = (site: SiteLayout, slot: number): Vec2 => ({ x: -site.building.width / 2 + 2 + slot * 2.3, z: -5 });
 
 export function siteLayout(id: string): SiteLayout {
   const site = SITE_LAYOUTS.find((s) => s.id === id);
@@ -84,6 +89,9 @@ export function parseDockId(id: string): { siteId: string; index: number } {
   if (!m) throw new Error(`Bad dock id ${id}`);
   return { siteId: m[1]!, index: Number(m[2]) - 1 };
 }
+export const hallFor = (site: SiteLayout, area: Area): Hall | undefined => site.halls.find((h) => h.area === area);
+/** Index of a hall's first dock. */
+export const firstDock = (site: SiteLayout, hall: Hall) => site.halls.slice(0, site.halls.indexOf(hall)).reduce((n, h) => n + h.docks, 0);
 /** Docks are numbered from west to east through all halls. */
 export function dockHall(site: SiteLayout, index: number): { hall: Hall; at: number } {
   let at = index;

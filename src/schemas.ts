@@ -3,7 +3,7 @@ import { AREAS } from './layout.js';
 import { SPEEDS } from './storage.js';
 
 /** Reported by the API at /api/v1/meta. Additive changes only within a major version. */
-export const CONTRACT_VERSION = '0.4.0';
+export const CONTRACT_VERSION = '0.5.0';
 /** Yard clock minutes pass this many times faster than vehicles move at 1x. */
 export const CLOCK_SCALE = 10;
 
@@ -28,7 +28,6 @@ export type UserDto = z.infer<typeof UserDto>;
 // ---------------------------------------------------------------- entities
 export const AreaName = z.enum(AREAS);
 export const SpeedClass = z.enum(SPEEDS);
-/** Yard forklift, aisle truck for the racks, a person checking deliveries, or an order picker who picks cases and counts. */
 /**
  * reach: aisle truck for full pallets. triple and jack: pallet jacks for three pallets or one, for picking cases.
  * dock: pallet jack that serves the trucks. picker: lifts a person to count high positions. The others are people on foot.
@@ -36,9 +35,17 @@ export const SpeedClass = z.enum(SPEEDS);
 export const EquipmentKind = z.enum(['reach', 'triple', 'jack', 'dock', 'picker', 'checker', 'packer', 'supervisor']);
 export type EquipmentKind = z.infer<typeof EquipmentKind>;
 
+export const SiteLayoutDto = z.object({
+  id, name: z.string(), center: z.object({ x: z.number(), z: z.number() }), flipped: z.boolean(),
+  building: z.object({ width: z.number(), depth: z.number(), height: z.number() }),
+  halls: z.array(z.object({
+    code: z.string().regex(/^[A-Z]$/), area: z.enum(AREAS), x: z.number(), width: z.number(), docks: z.number().int().positive(),
+    aisles: z.number().int().min(1).max(26), baysPerSide: z.number().int().min(1).max(49), levels: z.number().int().min(1).max(6),
+  })).min(1),
+});
 export const SiteDto = z.object({
   id, name: z.string(), kind: z.enum(['general', 'distribution', 'cold', 'crossdock', 'automated']),
-  address: z.string(), capacity: z.number().int(),
+  address: z.string(), capacity: z.number().int(), layout: SiteLayoutDto, layoutVersion: z.number().int(),
 });
 export type SiteDto = z.infer<typeof SiteDto>;
 
@@ -82,9 +89,9 @@ export type Spot = z.infer<typeof Spot>;
 /**
  * unload: truck to lane. check: count it there. putaway: lane to rack. pick: rack to lane.
  * load: lane to truck. quarantine: lane or rack to quarantine. move: between a lane and a yard slot.
- * case: loose cases from pick faces onto a mixed pallet, then to a lane. replenish: rack to pick face. count: count it where it stands.
+ * case: loose cases from pick faces onto a mixed pallet, then to a lane. wrap: wrap and check that pallet there. replenish: rack to pick face. count: count it where it stands.
  */
-export const TaskKind = z.enum(['unload', 'check', 'putaway', 'pick', 'load', 'quarantine', 'move', 'case', 'replenish', 'count']);
+export const TaskKind = z.enum(['unload', 'check', 'putaway', 'pick', 'load', 'quarantine', 'move', 'case', 'wrap', 'replenish', 'count']);
 export type TaskKind = z.infer<typeof TaskKind>;
 /** Cases to take from one pick face. */
 export const TaskStop = z.object({ placeId: id, palletId: id, skuId: id, units: z.number().int() });
@@ -105,7 +112,8 @@ export type ShipmentStatus = z.infer<typeof ShipmentStatus>;
 export const ShipmentDto = z.object({
   id, customer: z.string(), carrier: z.string(), truckId: id,
   originSiteId: id.nullable(), destSiteId: id.nullable(), origin: z.string(), destination: z.string(),
-  status: ShipmentStatus, held: z.boolean(), pallets: z.number().int(), weightKg: z.number(),
+  /** The part of the building its goods come from or go to. */
+  hall: z.string().nullable(), status: ShipmentStatus, held: z.boolean(), pallets: z.number().int(), weightKg: z.number(),
   dueAt: iso, confirmedAt: iso, pickedAt: iso.nullable(), loadedAt: iso.nullable(), departedAt: iso.nullable(), deliveredAt: iso.nullable(),
   version,
 });
@@ -123,10 +131,10 @@ export const PalletDto = z.object({
   area: AreaName, speed: SpeedClass,
   units: z.number().int(), weightKg: z.number(), lot: z.string(), receivedAt: iso.nullable(),
   /**
-   * received: in a lane waiting for a check or putaway. ready: in a lane waiting for its truck. staged: in the yard.
+   * received: in a lane waiting for a check or putaway. packing: picked, and waiting to be wrapped. ready: in a lane waiting for its truck. staged: in the yard.
    * picking: open in a pick face. blocked: damaged or expired and waiting to be taken to quarantine. used: all its cases were picked.
    */
-  status: z.enum(['received', 'stored', 'reserved', 'ready', 'staged', 'moving', 'picking', 'blocked', 'quarantine', 'in_transit', 'shipped', 'missing', 'returned', 'used', 'written_off']),
+  status: z.enum(['received', 'stored', 'reserved', 'packing', 'ready', 'staged', 'moving', 'picking', 'blocked', 'quarantine', 'in_transit', 'shipped', 'missing', 'returned', 'used', 'written_off']),
   expiresAt: iso.nullable(), countedAt: iso.nullable(),
   /** Being counted, so nobody may move it or plan with it. */
   counting: z.boolean(),
@@ -157,7 +165,13 @@ export type PlaceDto = z.infer<typeof PlaceDto>;
 export const AisleDto = z.object({ id, siteId: id, letter: z.string(), area: AreaName, speed: SpeedClass, levels: z.number().int(), status: z.enum(['open', 'closed']),
   /** Ground level holds pick faces for loose cases. */ picks: z.boolean(), version });
 export type AisleDto = z.infer<typeof AisleDto>;
-export const SkuDto = z.object({ id, name: z.string(), category: z.string(), look: PalletLook, area: AreaName, speed: SpeedClass, unitsPerPallet: z.number().int(), shelfDays: z.number().int().nullable() });
+export const SkuDto = z.object({ id, name: z.string(), category: z.string(), look: PalletLook, area: AreaName, speed: SpeedClass, unitsPerPallet: z.number().int(), shelfDays: z.number().int().nullable(),
+  /** Consumer units in a case, its weight, and the days a customer must still get. */
+  unitsPerCase: z.number().int(), caseKg: z.number(), minDays: z.number().int(),
+  allergens: z.array(z.string()), odour: z.enum(['strong', 'absorbs']).nullable() });
+/** Someone who works in a warehouse. Equipment is assigned to people, not the other way round. */
+export const PersonDto = z.object({ id, siteId: id, name: z.string(), role: z.enum(['selector', 'forklift_driver', 'dock_worker', 'receiver', 'counter', 'packer', 'supervisor']), shift: z.enum(['early', 'late', 'night']), hall: z.string().nullable() });
+export type PersonDto = z.infer<typeof PersonDto>;
 export type SkuDto = z.infer<typeof SkuDto>;
 /** Everything needed to draw the inside of one building. */
 export const InteriorDto = z.object({ siteId: id, aisles: z.array(AisleDto), places: z.array(PlaceDto), skus: z.array(SkuDto) });
@@ -258,7 +272,7 @@ export const Position = z.object({
   /** km/h */ v: z.number().finite().min(0).max(200),
   /** Battery %, forklifts only. */ b: z.number().min(0).max(100).optional(),
   /** Aisle trucks: height of the forks, and how far they reach sideways. */ y: z.number().finite().min(0).max(20).optional(), r: z.number().finite().min(-4).max(4).optional(),
-  /** Look of the pallet being carried. */ c: PalletLook.optional(),
+  /** Look of the pallet being carried, and how many there are if more than one. */ c: PalletLook.optional(), n: z.number().int().min(1).max(3).optional(),
   /** Estimated arrival, or end of the current step. */ eta: iso.optional(),
   /** Vehicle is off the map and should not be drawn. */ hidden: z.boolean().optional(),
 });
@@ -278,6 +292,8 @@ export const DeviceEvent = z.discriminatedUnion('type', [
   z.strictObject({
     ...base, type: z.literal('order.received'), truckId: id, carrier: z.string().max(60), customer: z.string().max(100),
     originSiteId: id.nullable(), destSiteId: id.nullable(), origin: z.string().max(100), destination: z.string().max(100),
+    /** The part of the building that handles it. The first one if left out. */
+    hall: z.string().max(1).optional(),
     pallets: z.number().int().min(1).max(12), dueAt: iso,
   }),
   z.strictObject({ ...base, type: z.literal('shipment.picked'), shipmentId: id }),
@@ -312,7 +328,9 @@ export const DeviceCommandBody = z.discriminatedUnion('type', [
   z.object({ type: z.literal('truck.delay'), truckId: id, seconds: z.number() }),
   z.object({ type: z.literal('order.accepted'), truckId: id, shipmentId: id, originSiteId: id.nullable(), destSiteId: id.nullable(), pallets: z.number().int() }),
   z.object({ type: z.literal('order.rejected'), truckId: id, reason: z.string() }),
-  z.object({ type: z.literal('forklift.task'), forkliftId: id, task: TaskDto }),
+  z.object({ type: z.literal('forklift.task'), forkliftId: id, task: TaskDto,
+    /** Further pallets picked on the same trip, for equipment that carries several. */
+    also: z.array(TaskDto).default([]) }),
   z.object({ type: z.literal('forklift.cancel'), forkliftId: id, taskId: id }),
   z.object({ type: z.literal('forklift.fault'), forkliftId: id, seconds: z.number() }),
   /** Simulators only: the real quantity on a pallet now differs from the records. */
@@ -332,7 +350,7 @@ export type DeviceEventReply = z.infer<typeof DeviceEventReply>;
 
 export const DeviceBootstrap = z.object({
   contractVersion: z.string(), clock: iso, speed: z.number(), paused: z.boolean(), lastCommandId: z.number().int(),
-  trucks: z.array(TruckDto), forklifts: z.array(ForkliftDto), visits: z.array(VisitDto),
+  layouts: z.array(SiteLayoutDto), trucks: z.array(TruckDto), forklifts: z.array(ForkliftDto), visits: z.array(VisitDto),
   tasks: z.array(TaskDto), shipments: z.array(ShipmentDto), positions: z.array(Position),
   /** Highest telemetry sequence accepted from this key. */
   telemetrySeq: z.number().int(),
